@@ -1,0 +1,37 @@
+{
+  "name": "pi-fast-cu",
+  "version": "0.1.0",
+  "description": "Fast computer use for pi on macOS: apps and browsers in the background, whole plans per call, no pointer or focus taken",
+  "license": "MIT",
+  "author": "Nat1anWasTaken",
+  "type": "module",
+  "keywords": ["pi-package", "pi", "pi-extension", "computer-use", "macos", "accessibility", "browser", "automation", "agent"],
+  "repository": { "type": "git", "url": "git+https://github.com/Nat1anWasTaken/pi-fast-cu.git" },
+  "homepage": "https://github.com/Nat1anWasTaken/pi-fast-cu#readme",
+  "bugs": "https://github.com/Nat1anWasTaken/pi-fast-cu/issues",
+  "files": ["src", "bin/fastcu", "bin/cursor", "native/helper", "native/cursor", "build.sh", "CHANGELOG.md"],
+  "pi": { "extensions": ["./src/index.ts"] },
+  "scripts": {
+    "build": "./build.sh",
+    "typecheck": "tsc",
+    "test": "./test.sh",
+    "test:live": "node --test test/live.test.mjs",
+    "prepack": "UNIVERSAL=1 ./build.sh"
+  },
+  "engines": { "node": ">=22.19.0" },
+  "publishConfig": { "access": "public" },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*",
+    "typebox": "*"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-ai": "^1.12.0",
+    "@earendil-works/pi-coding-agent": "^1.12.0",
+    "@earendil-works/pi-tui": "^1.12.0",
+    "@types/node": "^24.0.0",
+    "typebox": "^1.4.0",
+    "typescript": "^7.1.0"
+  }
+}
