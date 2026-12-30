@@ -1,6 +1,6 @@
 {
   "name": "pi-fast-cu",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Fast computer use for pi on macOS: apps and browsers in the background, whole plans per call, no pointer or focus taken",
   "license": "MIT",
   "author": "Nat1anWasTaken",

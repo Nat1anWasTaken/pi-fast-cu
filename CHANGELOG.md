@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1](https://github.com/Nat1anWasTaken/pi-fast-cu/compare/v0.1.0...v0.1.1) (2026-12-30)
+
+
+### Features
+
+* **cursor:** mark the window it works in with a line ([a2ad0bd](https://github.com/Nat1anWasTaken/pi-fast-cu/commit/a2ad0bdfdc3eac2524c2cd28acf80bcad8e18420))
+
 ## 0.1.0 (2026-12-30)
 
 
