@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  # The Release workflow publishes what is built through here.
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit to test and pack
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Test
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck
+      - run: npm test
+      # Runners seldom have Accessibility permission. Without it these are skipped, but the helper is still
+      # built and started.
+      - run: npm run build && npm run test:live
+
+  pack:
+    name: Pack
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      # For Apple silicon and Intel in one file, signed ad hoc.
+      - name: Pack
+        run: |
+          npm pack
+          for f in fastcu cursor; do
+            lipo bin/$f -verify_arch arm64 x86_64
+            codesign --verify --strict bin/$f
+          done
+      - name: Check that the package holds what it needs
+        run: |
+          tar -tzf pi-fast-cu-*.tgz | sort | tee files.txt
+          for f in src/index.ts src/helper.ts bin/fastcu bin/cursor build.sh LICENSE README.md; do
+            grep -qx "package/$f" files.txt || { echo "missing: $f"; exit 1; }
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package
+          path: pi-fast-cu-*.tgz
+          if-no-files-found: error
+          retention-days: 7
