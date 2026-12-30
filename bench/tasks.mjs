@@ -1,6 +1,7 @@
 // Real tasks through pi, checked. node bench/tasks.mjs [name...]   See run.sh for PI_ARGS.   Runs them one after another: they share a browser.
 // The Google ones make new files in the account the browser is signed in to.
-import { spawn } from "node:child_process";
+// BAR=1 puts the browser in front and a launcher's bar over it that has the keyboard, as when pi is called from one. That takes your focus.
+import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 const B = process.env.BROWSER ?? "Brave Browser", dir = process.env.OUT ?? "/tmp/fastcu-tasks";
@@ -19,9 +20,11 @@ const TASKS = {
   editsheet: [`In ${B}, make a new Google Sheet with columns Name and Score and these rows: Ann 71, Bob 88, Cid 64, Dee 93. Then change Bob's score to 90, add a column "Pass" with a formula that says yes for 70 or more and no otherwise, sort the rows by score from high to low, and freeze the header row. Tell me the rows in their final order with all three columns.`, (t) => /Dee[\s\S]*93[\s\S]*yes[\s\S]*Bob[\s\S]*90[\s\S]*yes[\s\S]*Ann[\s\S]*71[\s\S]*yes[\s\S]*Cid[\s\S]*64[\s\S]*no/i.test(t)],
   both: [`In ${B}, look up on Wikipedia the area in km² of Japan, Taiwan and South Korea, put them in a new Google Sheet as a table with a header, sorted from largest to smallest, and tell me the final table.`, (t) => /Japan[\s\S]*37\d,?\d{3}[\s\S]*Korea[\s\S]*100,?\d{3}[\s\S]*Taiwan[\s\S]*3\d,?\d{3}/i.test(t)],
 };
+let bar, note = () => {};
 const run = (name, [task, ok]) => new Promise((done) => {
   const p = spawn(new URL("run.sh", import.meta.url).pathname, [task], { env: { ...process.env, LIMIT: "90" }, stdio: ["ignore", "pipe", "ignore"] });
   let t0, t1, tool = 0, began, calls = 0, err = 0, turns = 0, out = 0, context = 0, said = "", log = "";
+  note = (s) => { log += `+${((performance.now() - t0) / 1000).toFixed(2)}s ${s}\n`; };
   createInterface({ input: p.stdout }).on("line", (l) => {
     let j; try { j = JSON.parse(l); } catch { return; }
     const t = performance.now(), at = () => `+${((t - t0) / 1000).toFixed(2)}s`;
@@ -33,4 +36,12 @@ const run = (name, [task, ok]) => new Promise((done) => {
   p.on("close", () => { writeFileSync(`${dir}/${name}.log`, log); const good = ok(said); console.log(`${good ? "ok   " : "WRONG"} ${name.padEnd(9)} ${((t1 - t0) / 1000).toFixed(1).padStart(5)}s  tool ${(tool / 1000).toFixed(1).padStart(4)}s  ${turns} turns ${calls} calls ${err} failed  ${out} tokens out, context ${context}${good ? "" : `\n      ${said.slice(0, 300)}`}`); done(); });
 });
 const which = process.argv.slice(2).length ? process.argv.slice(2) : ["calc", "settings", "wiki", "github", "form", "sheet", "doc"];
+if (process.env.BAR) {
+  execFileSync("swiftc", [new URL("bar.swift", import.meta.url).pathname, "-o", `${dir}/bar`]);
+  execFileSync("open", ["-a", B]);
+  bar = spawn(`${dir}/bar`, { stdio: ["pipe", "pipe", "inherit"] });
+  await new Promise((r) => bar.stdout.once("data", r));
+  bar.stdout.on("data", (d) => { if (/lost/.test(d)) { console.log("WRONG the bar lost the keyboard"); note("LOST the bar lost the keyboard"); } });
+}
 for (const n of which) await run(n, TASKS[n]);
+bar?.stdin.end();

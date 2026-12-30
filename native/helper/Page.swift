@@ -382,8 +382,36 @@ func numbered(_ target: String) -> (id: Int, sure: Bool)? {
   return Set(controls.values).union(["row", "image"]).contains(words[1]) ? (n, true) : nil
 }
 
+/// Of several, the one in the row of a text, or closest to it. A caption comes before what it names, so that side wins a tie.
+func closest(_ found: [Item], to near: String?, in all: [Item]) -> [Item] {
+  guard found.count > 1, let near, !near.isEmpty else { return found }
+  let marks = all.enumerated().filter { rank($0.element.label, near) != nil }.map { ($0.offset, $0.element) }
+  let where_ = Dictionary(all.enumerated().map { ($0.element.raw, $0.offset) }, uniquingKeysWith: { a, _ in a })
+  let far = found.map { f in marks.map { m in (f.row >= 0 && f.row == m.1.row ? 0 : 1000) * 2 + abs(where_[f.raw]! - m.0) * 2 + (where_[f.raw]! < m.0 ? 1 : 0) }.min() ?? Int.max }
+  guard let least = far.min(), least != Int.max else { return found }
+  return zip(found, far).filter { $0.1 == least }.map(\.0)
+}
+
+/// A control the way it is listed: "field Name = Ada", "popup = May", "radio [x] Female". What it holds may have changed since;
+/// then its name is enough, if it has one.
+func listed(_ query: String, in all: [Item]) -> [Item] {
+  guard let gap = query.firstIndex(where: { $0 == " " || $0 == ":" }) else { return [] }
+  let role = query[..<gap].lowercased(), same = all.filter { $0.role == role }
+  var rest = query[query.index(after: gap)...].trimmingCharacters(in: .whitespaces)
+  if same.isEmpty { return [] }
+  if let box = rest.range(of: "^\\[[ x]\\] ?", options: .regularExpression) {
+    rest.removeSubrange(box)
+    return rest.isEmpty ? [] : same.filter { $0.label == rest }
+  }
+  guard let eq = rest.hasPrefix("= ") ? rest.startIndex..<rest.index(rest.startIndex, offsetBy: 2) : rest.range(of: " = ") else { return [] }
+  let label = String(rest[..<eq.lowerBound]), value = String(rest[eq.upperBound...]), named = same.filter { $0.label == label }
+  let exact = named.filter { $0.value == value }
+  return exact.isEmpty && !label.isEmpty ? named : exact
+}
+
 /// The items a target means. Controls win over plain text of the same name.
 func pick(_ query: String, in all: [Item], near: String? = nil) -> [Item] {
+  if case let found = listed(query, in: all), !found.isEmpty { return closest(found, to: near, in: all) }
   var text = query, role: String?
   if let space = query.firstIndex(of: " "), Set(controls.values).contains(String(query[..<space]).lowercased()), !all.contains(where: { rank($0.label, query).map { $0 < 2 } ?? false }) {
     let r = query[..<space].lowercased()
@@ -407,11 +435,5 @@ func pick(_ query: String, in all: [Item], near: String? = nil) -> [Item] {
   guard let top = best.map(weight).min() else { return [] }
   var found = best.filter { weight($0) == top }.map(\.0)
   if found.contains(where: { $0.kind == .control }) { found = found.filter { $0.kind == .control } }
-  if found.count > 1, let near, !near.isEmpty {
-    let marks = all.enumerated().filter { rank($0.element.label, near) != nil }.map { ($0.offset, $0.element) }
-    let where_ = Dictionary(all.enumerated().map { ($0.element.raw, $0.offset) }, uniquingKeysWith: { a, _ in a })
-    let far = found.map { f in marks.map { (f.row >= 0 && f.row == $0.1.row ? 0 : 1000) + abs(where_[f.raw]! - $0.0) }.min() ?? Int.max }
-    if let least = far.min(), least != Int.max { found = zip(found, far).filter { $0.1 == least }.map(\.0) }
-  }
-  return found
+  return closest(found, to: near, in: all)
 }

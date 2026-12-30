@@ -141,10 +141,23 @@ enum Cursor {
       send(CGPoint(x: f.midX, y: f.midY), id, act)
     }
   }
+  /// The window the agent works in gets a line around it.
+  static func hold(_ w: AXUIElement?) {
+    guard pipe >= 0, let w else { return }
+    queue.async {
+      var id: CGWindowID = 0
+      if windowOf?(w, &id) == .success, id != 0 { write("{\"window\":\(id),\"act\":\"hold\"}\n") }
+    }
+  }
+  /// The agent is done.
+  static func hide() {
+    guard pipe >= 0 else { return }
+    queue.async { write("{\"act\":\"hide\"}\n") }
+  }
+  private static func write(_ line: String) { _ = line.withCString { Darwin.write(pipe, $0, strlen($0)) } }
   private static func send(_ p: CGPoint, _ window: CGWindowID, _ act: String) {
     guard p.x.isFinite, p.y.isFinite else { return }
-    let line = "{\"x\":\(p.x),\"y\":\(p.y),\"window\":\(window),\"act\":\"\(act)\"}\n"
-    _ = line.withCString { write(pipe, $0, strlen($0)) }
+    write("{\"x\":\(p.x),\"y\":\(p.y),\"window\":\(window),\"act\":\"\(act)\"}\n")
   }
 }
 

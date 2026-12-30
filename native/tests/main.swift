@@ -151,6 +151,29 @@ AXTable
 same(pick("Delete", in: table).count, 2, "two of the same name are both returned")
 same(pick("Delete", in: table, near: "Invoice 42").map(\.id), [6], "near picks the one in its row")
 
+
+// Targets the way they are listed, and captions between two of a kind.
+let order = withNumbers(page("""
+AXTextField Name = Ada
+AXTextField = 30 Dec 2026
+AXPopUpButton = December
+AXPopUpButton = 2026
+AXRadioButton Female = 1
+AXStaticText Select State
+AXComboBox
+AXStaticText Select City
+AXComboBox
+"""))
+let boxes = order.filter { $0.role == "combobox" }.map(\.id)
+same(pick("field = 30 Dec 2026", in: order).map(\.value), ["30 Dec 2026"], "a field without a name, as it is listed")
+same(pick("popup = December", in: order).map(\.value), ["December"], "one of two without a name")
+same(pick("field Name = Ada", in: order).map(\.label), ["Name"], "a field with a name, as it is listed")
+same(pick("field Name = Bob", in: order).map(\.label), ["Name"], "also when it holds something else by now")
+same(pick("field = 1 Jan 2020", in: order).count, 0, "but without a name what it holds must be right")
+same(pick("radio [ ] Female", in: order).map(\.label), ["Female"], "a radio button, ticked since")
+same(pick("combobox", in: order, near: "Select City").map(\.id), [boxes[1]], "a caption names what comes after it")
+same(pick("combobox", in: order, near: "Select State").map(\.id), [boxes[0]], "the first one too")
+
 same(target("#12")?.id, 12, "#12"); same(target("12 button Save")?.id, 12, "a whole line"); same(target("12 button Save")?.sure, true, "a whole line is sure")
 same(target("12")?.sure, false, "a bare number may be a label"); same(target("12 Angry Men")?.id, nil, "a title that starts with a number")
 

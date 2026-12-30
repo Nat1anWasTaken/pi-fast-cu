@@ -7,7 +7,7 @@ pi install npm:pi-fast-cu
 ```
 
 - **Fast.** A step takes milliseconds. The helper is native, reads through the accessibility API, and knows when an app has come to rest, so nothing sleeps or polls.
-- **Out of your way.** Your pointer does not move and your focus stays where it is. The agent has a cursor of its own, a picture drawn over the app it is using, which nothing waits for. The clipboard is put back after use.
+- **Out of your way.** Your pointer does not move and your focus stays where it is. The agent has a cursor of its own, a picture drawn over the app it is using, which nothing waits for. A blue line marks the window it is working in. The clipboard is put back after use.
 - **Little to read.** The agent gets short lines instead of screenshots, and after a step only what changed. Screenshots are there when it asks.
 - **Browsers without a debug port.** Chrome, Brave, Edge and other Chromium browsers work as they are, with your logins. So do pages that draw on a canvas, like Google Docs and Sheets.
 
@@ -24,7 +24,7 @@ The same tasks with the same model (DeepSeek V4.1 Flash, low effort, about 600 t
 | New Google Sheet with formulas and totals | 6.7 s | 39.6 s |
 | New Google Doc with headings, list and table, read back | 5.8 s | not done after 90 s |
 
-`node bench/tasks.mjs` runs them with your own model: `PI_ARGS="--model provider/model" node bench/tasks.mjs wiki form`.
+`node bench/tasks.mjs` runs them with your own model: `PI_ARGS="--model provider/model" node bench/tasks.mjs wiki form`. With `BAR=1` they run as if called from a launcher whose bar has the keyboard.
 
 ## Permissions
 
@@ -75,7 +75,7 @@ The agent acts in your apps with your logins, without asking for each app. Keych
 | --- | --- |
 | `PI_FAST_CU_ALLOW` | Only these apps, by name or bundle id, with commas between |
 | `PI_FAST_CU_BLOCK` | Never these apps |
-| `PI_FAST_CU_CURSOR=0` | No cursor for the agent |
+| `PI_FAST_CU_CURSOR=0` | No cursor for the agent, and no line around its window |
 | `PI_FAST_CU_DEBUG=<file>` | Write down each step and what it waited for |
 
 ## Limits

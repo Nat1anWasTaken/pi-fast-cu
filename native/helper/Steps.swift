@@ -26,6 +26,7 @@ extension App {
     aim(e, p, w); e.postToPid(pid); pause(5); posted = now()
   }
   func click(at p: CGPoint, _ w: (id: CGWindowID, frame: CGRect), right: Bool = false, count: Int = 1, flags: NSEvent.ModifierFlags = []) {
+    if !webs.isEmpty { wake() }
     Cursor.tell(p, w.id, "click")
     mouse(.mouseMoved, p, w)
     for n in 1...count { mouse(right ? .rightMouseDown : .leftMouseDown, p, w, clicks: n, flags: flags); mouse(right ? .rightMouseUp : .leftMouseUp, p, w, clicks: n, flags: flags) }
@@ -101,6 +102,8 @@ extension App {
   }
 
   func type(_ words: String) throws {
+    if !webs.isEmpty { wake() }
+    moved()
     let e = focused, page = !webs.isEmpty && (e.map(inPage) ?? true)
     if let e, isField(e), !page, !words.contains("\t") {
       let before = text(e, "AXValue")
@@ -151,9 +154,18 @@ extension App {
     }
   }
 
+  /// Sheets drops an arrow key that comes before it has drawn the last one, and a busy browser draws late. So the next
+  /// key waits until the box for cell names shows the move. At the edge of the sheet there is none.
+  func moved() {
+    guard let from = leftCell else { return }
+    leftCell = nil
+    let until = posted + 150
+    while selectedCells == from, now() < until { pause(3) }
+    pause(posted + 16 - now())
+  }
   func key(_ name: String) throws {
     guard let c = chord(name) else { throw Failure(message: "no key is called \(name)") }
-    guard c.flags.contains(.maskCommand) else { send(c.code, nil, c.flags); return }
+    guard c.flags.contains(.maskCommand) else { if !webs.isEmpty { wake() }; moved(); if inSheet, (123...126).contains(c.code) { leftCell = selectedCells }; send(c.code, nil, c.flags); return }
     // Browsers hear the keys themselves: their pages have command keys of their own, and their menu brings them to the front.
     if !browser {
       if let item = shortcut(c), attribute(item, "AXEnabled") as? Bool == true, act(item, "AXPress") { return }
@@ -208,6 +220,7 @@ extension App {
   // MARK: Clipboard
 
   func paste(_ words: String, html: Bool) throws {
+    moved()
     pause(posted + 45 - now())
     let clip = Clipboard()
     clip.put(words, html: html)
@@ -217,6 +230,7 @@ extension App {
     posted = now()
   }
   func copy() throws -> String {
+    moved()
     pause(posted + 45 - now())
     let clip = Clipboard(), count = clip.board.changeCount
     try key("cmd+c")
@@ -236,22 +250,69 @@ extension App {
   func tabs() -> [Key] { shot.items.filter { $0.role == "tab" }.compactMap { known[$0.id] }.map(Key.init) }
   func currentTab() -> Key? { shot.items.first { $0.role == "tab" && $0.value == "1" }.flatMap { known[$0.id] }.map(Key.init) }
 
+  var inSheet: Bool { shot.url.contains("docs.google.com/spreadsheets") }
+  /// The field that names the selected cells. Its caption is in the user's language, but always tells the shortcut.
+  func findCellBox() -> AXUIElement? {
+    guard let at = shot.items.firstIndex(where: { $0.kind != .control && $0.label.contains("⌘") && $0.label.hasSuffix("J)") }) else { return nil }
+    return shot.items[at...].prefix(4).first { $0.role == "field" }.flatMap { known[$0.id] }
+  }
+  var selectedCells: String? {
+    guard inSheet, let box = findCellBox(), case let v = text(box, "AXValue"), !v.isEmpty else { return nil }
+    return v
+  }
+  /// Selects cells through that field. It types only once the field has the caret: anywhere else the words would end up in a cell.
+  func select(_ place: String) throws {
+    func until(_ most: Double, _ done: () -> Bool) -> Bool {
+      let end = now() + most
+      while !done() { if now() > end { return false }; pause(4) }
+      return true
+    }
+    let box = findCellBox()
+    func ready() -> Bool {
+      guard let f = focused, text(f, "AXRole") == "AXTextField", inPage(f) else { return false }
+      // The tab may have changed since the last reading, and with it the box.
+      if let box, CFEqual(f, box) { return true }
+      return text(f, "AXValue").range(of: "^[A-Za-z]{1,3}[0-9]*(:[A-Za-z]{1,3}[0-9]*)?$", options: .regularExpression) != nil
+    }
+    for turn in 0..<2 {
+      let last = turn == 1
+      if last { woken = false }
+      wake()
+      send(53)  // out of a cell that is being edited
+      send(38, nil, .maskCommand)
+      if !until(last ? 1000 : 500, ready) {
+        if last { throw Failure(message: "the box for cell names did not take the keyboard, so \(place) was not selected. Nothing was typed") }
+        continue
+      }
+      guard let field = focused else { if last { throw Failure(message: "the box for cell names lost the keyboard, so \(place) was not selected") }; continue }
+      for c in place { stroke(c) }
+      // A page without the focus says the box has the caret, and still types into the cell. Escape takes that back.
+      if until(last ? 800 : 400, { text(field, "AXValue").caseInsensitiveCompare(place) == .orderedSame }) { break }
+      let has = text(field, "AXValue")
+      send(53)
+      if last { throw Failure(message: "the box for cell names reads \"\(tidy(has))\" instead of \(place), so nothing was selected") }
+    }
+    send(36)
+    _ = until(400) { !ready() }
+    // When the active cell stays the same, Sheets starts to edit it with that very Return.
+    send(53); pause(20)
+  }
+
   func go(_ words: String, new: Bool, here: Bool) throws {
     guard browser else { throw Failure(message: "go is for browsers") }
     var place = words.trimmingCharacters(in: .whitespaces)
-    if shot.url.contains("docs.google.com/spreadsheets"), place.range(of: "^('[^']+'!|[^!:/ ]+!)?\\$?[A-Za-z]{1,3}\\$?[0-9]*(:\\$?[A-Za-z]{1,3}\\$?[0-9]*)?$", options: .regularExpression) != nil, place.contains(where: \.isNumber) || place.contains(":") {
-      send(53)  // out of a cell that is being edited
-      try key("cmd+j")
-      for c in place { stroke(c) }
-      pause(40); send(36); pause(40)
-      // When the active cell stays the same, Sheets starts to edit it with that very Return.
-      send(53); pause(20)
+    if place.range(of: "^('[^']+'!|[^!:/ ]+!)?\\$?[A-Za-z]{1,3}\\$?[0-9]*(:\\$?[A-Za-z]{1,3}\\$?[0-9]*)?$", options: .regularExpression) != nil, place.contains(where: \.isNumber) || place.contains(":") {
+      if !inSheet { read() }
+      // The user may have turned to another tab. As an address it would only become a search.
+      if !inSheet { throw Failure(message: "\(place) names cells, but the tab that is open is no Google Sheet: \(shot.title). Click the tab of the sheet first") }
+      try select(place)
       return
     }
     if !place.contains(":"), !place.contains(" "), place.contains(".") { place = "https://" + place }
     read()
     let before = currentTab()
     guard let bar = address else { throw Failure(message: "no address bar found") }
+    if attribute(root, "AXFrontmost") as? Bool == true { wake() }  // or Return goes to the page
     let from = webs.first.map(Key.init), url = shot.url
     Cursor.tell(bar, "type")
     _ = set(bar, "AXFocused", kCFBooleanTrue)

@@ -126,9 +126,11 @@ func handle(_ q: [String: Any]) -> [String: Any] {
     // What was read ahead while the model wrote this call still holds.
     if steps.isEmpty || now() - app.shot.at > 1200 || app.shot.items.isEmpty { if steps.isEmpty && now() - app.shot.at < 120 && !app.shot.items.isEmpty {} else { app.read() } }
     try app.check()
+    Cursor.hold(app.window())
     var before = app.shot, picture = steps.isEmpty ? nil : app.pixels(), last: String?, leaving: String?, resting = true
     func settle() {
       if resting { return }
+      app.moved()
       let still = ["type", "set", "paste"].contains(last ?? "") ? typedQuiet : quiet
       // What was asked for is there: do not sit through the rest of an animation.
       app.rest(from: before, picture: picture, quiet: still, leaving: leaving, cap: last == "wait" ? 150 : restCap)
@@ -138,7 +140,7 @@ func handle(_ q: [String: Any]) -> [String: Any] {
       let what = step["do"] as? String ?? ""
       debug("step \(step)")
       do {
-        if let other = step["app"] as? String, !other.isEmpty { settle(); app = try open(other); app.read(); before = app.shot; picture = app.pixels() }
+        if let other = step["app"] as? String, !other.isEmpty { settle(); app = try open(other); app.read(); Cursor.hold(app.window()); before = app.shot; picture = app.pixels() }
         switch what {
         case "read" where n == steps.count - 1 && (step["text"] ?? step["find"]) == nil:
           if step["full"] as? Bool ?? false { full = true }
@@ -147,11 +149,12 @@ func handle(_ q: [String: Any]) -> [String: Any] {
           settle()
           let part = app.report(app.shot, whole: true, everything: step["full"] as? Bool ?? false, find: step["text"] as? String ?? step["find"] as? String)
           said.append(part)
-        case "copy": said.append("copied:\n" + Answer(try app.copy().components(separatedBy: "\n")).part())
+        case "copy": said.append("copied\(app.selectedCells.map { " " + $0 } ?? ""):\n" + Answer(try app.copy().components(separatedBy: "\n")).part())
         case "shot": settle(); pictures.append(try app.screenshot()); said.append("(screenshot of \(app.name))")
         default:
           if what == "click", leaving == nil, let i = try? app.find(step["on"], near: step["near"] as? String, timeout: 0), i.role == "link", i.web, let e = try? app.live(i), let to = (attribute(e, "AXURL") as? URL)?.absoluteString, to.hasPrefix("http"), app.bare(to) != app.bare(app.shot.url) { leaving = app.shot.url }
           try app.run(step); resting = false
+          if what == "window" { Cursor.hold(app.window()) }
           if what == "go" || what == "wait" || what == "window" { leaving = nil }
         }
         last = what
@@ -188,7 +191,7 @@ while let line = readLine() {
     continue
   }
   // The agent is done for now.
-  if q["op"] as? String == "doze" { apps.values.forEach { $0.doze() }; continue }
+  if q["op"] as? String == "doze" { Cursor.hide(); apps.values.forEach { $0.doze() }; continue }
   var a = handle(q); a["id"] = q["id"]
   if let data = try? JSONSerialization.data(withJSONObject: a) { print(String(decoding: data, as: UTF8.self)) }
 }

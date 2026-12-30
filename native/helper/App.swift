@@ -15,7 +15,7 @@ let browsers = chromium + ["com.apple.Safari", "org.mozilla.", "app.zen-browser.
 /// Told once, when it is of use, instead of in every prompt.
 let tips: [(host: String, text: String)] = [
   ("docs.google.com/document", "tip: the text is not listed. Write all of it at once with one paste, html: true (h1-h3, p, b, ul, ol, table, a). Read it exactly with key cmd+a, then copy. Change words: key cmd+shift+h, set \"field Find\", set \"field Replace with\", click \"Replace all\", click \"Close\"; for more than that, key cmd+a and paste it anew. Name it: set \"field Rename\", then key return."),
-  ("docs.google.com/spreadsheets", "tip: the cells are not listed. A gallery may cover a new sheet: click \"button:Close\" with optional first. go with text \"A1\" or \"B2:D9\" selects cells here. Fill them from there with one paste, tabs between columns, formulas too. Read them exactly with go \"A1:D9\", then copy. Sort, freeze and the like are quickest through menu, such as \"Data > Sort range\". Name it: set \"field Rename\", then key return."),
+  ("docs.google.com/spreadsheets", "tip: the cells are not listed. A gallery may cover a new sheet: click \"button:Close\" with optional first. go with text \"A1\" or \"B2:D9\" selects cells here, never arrow keys; every answer tells which are selected. Fill a table with go \"A1\", then one paste, tabs between columns, formulas too. Change single cells with go \"B9\", type \"new\\n\", go \"D15\", type and so on, all in one call. Read exactly with go \"A1:D9\", then copy. Undo: click \"button:Undo\". Sort, freeze and the like are quickest through menu, such as \"Data > Sort range\". Name it: set \"field Rename\", then key return."),
   ("docs.google.com/presentation", "tip: click a text box in a shot, then paste or type. Name it: set \"field Rename\", then key return."),
 ]
 
@@ -45,6 +45,7 @@ final class App {
   var menuOpen = false, typed = false
   var earlier = Set<String>()  // what could be read before the last thing that was done
   var woken = false
+  var leftCell: String?  // the cell an arrow key was just sent from
   var stuck = false  // it does not answer
   var raws: [Raw] = [], made: [AXUIElement] = []  // of the last reading
 
@@ -68,9 +69,20 @@ final class App {
 
   /// Tells the app, and nobody else, that it is active and its window has the keys. Many apps ignore command keys,
   /// Copy and Paste without that. The user's own focus is not touched: the system still has another app in front.
+  /// An app in front may lack the keys too, while a launcher's bar has them. Its pages then get keys, but no focus events, and
+  /// lose clicks. It takes the click below only if it has just become active, so it is told that it was not. Once in a run: a
+  /// page may close its menus over it.
   func wake() {
-    if attribute(root, "AXFrontmost") as? Bool == true { return }
+    let front = attribute(root, "AXFrontmost") as? Bool == true
+    if front, woken || webs.isEmpty { return }
+    // The user may be typing in another window of the same browser.
+    if front, let chosen, let theirs = element(root, "AXFocusedWindow"), !CFEqual(chosen, theirs) { return }
     guard let w = try? target() else { return }
+    if front {
+      tell(active: false, w.id)
+      let until = now() + 150
+      while attribute(root, "AXFrontmost") as? Bool == true, now() < until { pause(3) }
+    }
     tell(active: true, w.id)
     // A window takes the keys when clicked. This click is addressed to it, but lies outside of it.
     for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
@@ -338,6 +350,7 @@ final class App {
     var head = name + ": " + (browser && !webs.isEmpty ? tidy(text(webs[0], "AXTitle")) : s.title)
     if !s.url.isEmpty { head += " " + (s.url.count > 140 && !all ? s.url.prefix(140) + "…" : s.url) }
     if s.loading { head += " (still loading)" }
+    if let cells = selectedCells { head += " (selected: \(cells))" }
     if let query, !query.isEmpty { return head + "\n" + looked(for: query, s, everything: all) }
     let new = lines(s.items), sameURL = bare(s.url) == bare(shownURL), partial = s.long || s.hidden > 0
     defer { shown = new; shownURL = s.url }
