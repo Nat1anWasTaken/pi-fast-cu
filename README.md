@@ -98,7 +98,7 @@ node bench/one.mjs '{"app":"Calculator"}'   # talk to the helper directly
 
 `native/helper` is the helper, `native/cursor` the cursor, `src` the extension. The published package holds both programs for Apple silicon and Intel; from a git checkout they are built on first use.
 
-Commits follow [Conventional Commits](https://www.conventionalcommits.org). Each push to `main` updates a release pull request; merging it publishes to npm and GitHub. npm takes the very first version only by hand: `npm publish` once, then set the `release.yml` workflow of this repository as the package's trusted publisher on npmjs.com.
+Commits follow [Conventional Commits](https://www.conventionalcommits.org). Each push to `main` updates a release pull request; merging it publishes to npm and GitHub. It becomes `latest` on npm by itself. This needs the `release.yml` workflow of this repository as the package's trusted publisher on npmjs.com.
 
 ## License
 

@@ -67,8 +67,17 @@ jobs:
           if npm view "pi-fast-cu@${TAG#v}" version >/dev/null 2>&1; then
             echo "pi-fast-cu ${TAG#v} is on npm already"
           else
-            npm publish "./$file"
+            npm publish "./$file" --tag latest
           fi
+      # What `pi install npm:pi-fast-cu` gets. npm takes a moment to show a new version.
+      - name: Check that it is the latest
+        run: |
+          for _ in $(seq 12); do
+            latest=$(npm view pi-fast-cu dist-tags.latest --prefer-online 2>/dev/null || true)
+            [ "$latest" = "${TAG#v}" ] && exit 0
+            sleep 10
+          done
+          echo "latest on npm is '$latest', not ${TAG#v}"; exit 1
       - name: Publish the GitHub release
         run: |
           gh release upload "$TAG" pi-fast-cu-*.tgz --clobber --repo "$GITHUB_REPOSITORY"
