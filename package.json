@@ -5,12 +5,37 @@
   "license": "MIT",
   "author": "Nat1anWasTaken",
   "type": "module",
-  "keywords": ["pi-package", "pi", "pi-extension", "computer-use", "macos", "accessibility", "browser", "automation", "agent"],
-  "repository": { "type": "git", "url": "git+https://github.com/Nat1anWasTaken/pi-fast-cu.git" },
+  "keywords": [
+    "pi-package",
+    "pi",
+    "pi-extension",
+    "computer-use",
+    "macos",
+    "accessibility",
+    "browser",
+    "automation",
+    "agent"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Nat1anWasTaken/pi-fast-cu.git"
+  },
   "homepage": "https://github.com/Nat1anWasTaken/pi-fast-cu#readme",
   "bugs": "https://github.com/Nat1anWasTaken/pi-fast-cu/issues",
-  "files": ["src", "bin/fastcu", "bin/cursor", "native/helper", "native/cursor", "build.sh", "CHANGELOG.md"],
-  "pi": { "extensions": ["./src/index.ts"] },
+  "files": [
+    "src",
+    "bin/fastcu",
+    "bin/cursor",
+    "native/helper",
+    "native/cursor",
+    "build.sh",
+    "CHANGELOG.md"
+  ],
+  "pi": {
+    "extensions": [
+      "./src/index.ts"
+    ]
+  },
   "scripts": {
     "build": "./build.sh",
     "typecheck": "tsc",
@@ -18,8 +43,12 @@
     "test:live": "node --test test/live.test.mjs",
     "prepack": "UNIVERSAL=1 ./build.sh"
   },
-  "engines": { "node": ">=22.19.0" },
-  "publishConfig": { "access": "public" },
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "peerDependencies": {
     "@earendil-works/pi-ai": "*",
     "@earendil-works/pi-coding-agent": "*",
