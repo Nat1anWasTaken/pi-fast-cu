@@ -65,6 +65,8 @@ And what it can send, in one call:
 
 Steps name things by their label, also things that are not on screen yet: the step waits for them. The other steps are `doubleclick`, `rightclick`, `drag`, `type`, `paste`, `copy`, `key`, `menu`, `scroll`, `read`, `shot` and `window`.
 
+Whatever is left out is said, with how to get it: the rest of a long page or list, text that was cut short, matches that were not looked at. `"full": true` gives everything there is, `find` searches it, and an answer that is cut ends with the number that continues it.
+
 ## Safety
 
 The agent acts in your apps with your logins, without asking for each app. Keychain Access, Passwords, 1Password, Bitwarden, LastPass, Dashlane and KeePassXC are always refused, and so is the Apple menu. Pages and messages can contain text that tries to steer an agent; it is told to take what it reads as information only, which helps but is no guarantee.

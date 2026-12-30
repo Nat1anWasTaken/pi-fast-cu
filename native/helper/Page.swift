@@ -34,13 +34,18 @@ let fields: Set<String> = ["field", "textarea", "combobox", "datefield", "timefi
 let silent: Set<String> = ["AXScrollBar", "AXValueIndicator", "AXSplitter", "AXColumn", "AXListMarker", "AXRuler", "AXGrowArea", "AXMatte"]
 
 func bare(_ s: String) -> String { String(s.filter { !$0.isWhitespace }) }
-func tidy(_ s: String, _ most: Int = 160) -> String {
+func tidy(_ s: String, _ most: Int = 160) -> String { shorten(s, most) }
+func shorten(_ s: String, _ most: Int) -> String {
   if s.isEmpty { return s }
   let one = s.split(whereSeparator: \.isWhitespace).joined(separator: " ")
   return one.count > most ? one.prefix(most) + "…" : one
 }
 
-func items(from raws: [Raw], browser: Bool) -> [Item] {
+/// Longer than this and a text is cut, with a … at its end. `uncut` leaves all as it is.
+let labelMost = 110, valueMost = 300, textMost = 1200
+
+func items(from raws: [Raw], browser: Bool, uncut: Bool = false) -> [Item] {
+  func tidy(_ s: String, _ most: Int = 160) -> String { shorten(s, uncut ? Int.max : most) }
   var out: [Item] = []
   let n = raws.count
   var near = [Int](repeating: -1, count: n)  // the item around or at each raw
@@ -62,7 +67,7 @@ func items(from raws: [Raw], browser: Bool) -> [Item] {
     if p < 0 || r.role == "AXWebArea" { block[i] = i; continue }  // named in the header
 
     let around = near[i] >= 0 ? out[near[i]] : nil
-    var label = tidy(r.title.isEmpty ? r.desc : r.title, 110)
+    var label = tidy(r.title.isEmpty ? r.desc : r.title, labelMost)
     var item: Item?
     func make(_ kind: Kind, _ role: String, _ value: String = "") -> Item {
       Item(raw: i, role: role, label: label, value: value, kind: kind, enabled: r.enabled, web: r.web, place: place[i], parent: near[i], row: row[i], cell: cell[i], block: block[i], note: r.note)
@@ -70,7 +75,7 @@ func items(from raws: [Raw], browser: Bool) -> [Item] {
     switch r.role {
     case "AXStaticText":
       let named = r.title.isEmpty ? r.desc : r.title
-      label = tidy(r.value.isEmpty ? named : r.value, 1200)
+      label = tidy(r.value.isEmpty ? named : r.value, textMost)
       if !r.web, !named.isEmpty, !label.isEmpty, tidy(named) != label { label = tidy(named) + ": " + label }  // "Last expression: 48 × 17"
       if label.isEmpty { continue }
       // A control or heading already says it, or the text just before does.
@@ -90,10 +95,10 @@ func items(from raws: [Raw], browser: Bool) -> [Item] {
       item = make(.image, "image")
     default:
       if let name = controls[r.role] {
-        var value = tidy(r.value, name == "textarea" ? 1200 : 300)
+        var value = tidy(r.value, name == "textarea" ? textMost : valueMost)
         if value == label { value = "" }
         // The scroll arrows and the like of native windows.
-        if label.isEmpty, value.isEmpty, !r.web, name == "button" { continue }
+        if label.isEmpty, value.isEmpty, !r.web, name == "button", !uncut { continue }
         if place[i] == .tab {
           if name != "radio" && name != "tab" { continue }
           if let cut = label.range(of: " - Memory usage - ") { label = String(label[..<cut.lowerBound]) }
@@ -167,12 +172,12 @@ func sentence(_ parts: [String]) -> String {
 }
 
 /// The page as lines. Text and its links read as a paragraph, a table row is one line.
-func lines(_ all: [Item], toolbar: Bool = false) -> [Line] {
+func lines(_ all: [Item], toolbar: Bool = false, uncut: Bool = false) -> [Line] {
   var out: [Line] = [], n = 0
   let tabs = all.filter { $0.place == .tab && $0.role == "tab" }
   if !tabs.isEmpty {
-    let some = tabs.count <= 14 ? tabs : Array(tabs.filter { $0.value == "1" } + tabs.suffix(12).filter { $0.value != "1" })
-    let text = some.map { "[\($0.id)\($0.value == "1" ? "*" : "") \(tidy($0.label, 36))]" }.joined(separator: " ")
+    let some = tabs.count <= 14 || uncut ? tabs : Array(tabs.filter { $0.value == "1" } + tabs.suffix(12).filter { $0.value != "1" })
+    let text = some.map { "[\($0.id)\($0.value == "1" ? "*" : "") \(tidy($0.label, uncut ? Int.max : 36))]" }.joined(separator: " ")
     out.append(Line(text: "tabs: " + text + (some.count < tabs.count ? " and \(tabs.count - some.count) more" : ""), ids: some.map(\.id)))
   }
   let page = all.filter { $0.place == .page || (toolbar && $0.place == .toolbar) }
@@ -225,7 +230,7 @@ func lines(_ all: [Item], toolbar: Bool = false) -> [Line] {
   while n < out.count {
     var m = n
     while m < out.count, out[m].ids.isEmpty, out[m].text.count <= 14, !out[m].text.hasSuffix(":"), !out[m].text.hasPrefix("#") { m += 1 }
-    if m - n >= 6 { heaped.append(Line(text: tidy(out[n..<m].map(\.text).joined(separator: " · "), 240), ids: [])); n = m } else { heaped.append(out[n]); n += 1 }
+    if m - n >= 6 { heaped.append(Line(text: tidy(out[n..<m].map(\.text).joined(separator: " · "), uncut ? Int.max : 240), ids: [])); n = m } else { heaped.append(out[n]); n += 1 }
   }
   out = heaped
   // A caption with nothing under it, twice the same, or said again by the line after it.
@@ -262,36 +267,95 @@ func changes(from old: [Line], to new: [Line]) -> String? {
   return fresh.joined(separator: "\n")
 }
 
-/// As much as is good to read at once. The rest is a `from` away.
-func clip(_ l: [String], from start: Int = 0, budget: Int = 14000) -> String {
-  var size = 0, end = start
-  while end < l.count, size + l[end].count < budget || end == start { size += l[end].count + 1; end += 1 }
-  let text = l[min(start, l.count)..<end].joined(separator: "\n")
-  return end < l.count ? text + "\n(\(l.count - end) more lines: pass find, or from: \(end))" : text
+/// An answer that may be too long to give at once. The number at the end of a part gets the next one.
+final class Answer {
+  private(set) var lines: [String]
+  private var seen: Set<String>
+  private let more: (() -> (lines: [String], left: Int))?  // finds further lines, and says how many places are left to look
+  private var left: Int
+  /// What is worth looking at only when asked.
+  struct Last { var what: String, look: () -> (lines: [String], left: Int) }
+  private var last: Last?
+  let budget: Int
+  static var kept: [(ticket: Int, answer: Answer)] = []
+  static var next = 0
+
+  init(_ lines: [String], budget: Int = 14000, left: Int = 0, more: (() -> (lines: [String], left: Int))? = nil, last: Last? = nil) {
+    self.last = last
+    self.lines = lines; self.budget = budget; self.left = left; self.more = more; seen = Set(lines)
+  }
+
+  /// The part from a line on, and how to get the rest.
+  func part(from start: Int = 0, ticket: Int? = nil, patience: Double = 2500) -> String {
+    let began = ProcessInfo.processInfo.systemUptime * 1000
+    var size = 0, end = start
+    while true {
+      if end >= lines.count {
+        if end > start, size >= budget { break }
+        var look = left > 0 ? more : nil
+        // Someone goes on after all that was found: now is the time for the rest.
+        if look == nil, end == start, let l = last { look = l.look; last = nil }
+        guard let look, ProcessInfo.processInfo.systemUptime * 1000 - began < patience else { break }
+        let found = look()
+        left = found.left
+        lines += found.lines.filter { seen.insert($0).inserted }
+        continue
+      }
+      if end > start, size + lines[end].count >= budget { break }
+      size += lines[end].count + 1; end += 1
+    }
+    let text = lines[min(start, lines.count)..<end].joined(separator: "\n"), rest = lines.count - end + left
+    if rest == 0, last == nil { return text.isEmpty && start > 0 ? "nothing more" : text }
+    let mine = ticket ?? { let t = Answer.next; Answer.next += 1_000_000; Answer.kept.append((t, self)); if Answer.kept.count > 12 { Answer.kept.removeFirst() }; return t }()
+    if rest == 0, let last { return text + "\n(\(last.what): from: \(mine + end) does)" }
+    return (text.isEmpty ? "" : text + "\n") + "(\(left > 0 ? "up to " : "")\(rest) more \(left > 0 ? "matches" : rest == 1 ? "line" : "lines"): call again with from: \(mine + end))"
+  }
+
+  static func goOn(from number: Int) -> String? {
+    guard let k = kept.last(where: { number >= $0.ticket && number < $0.ticket + 1_000_000 }) else { return nil }
+    return k.answer.part(from: number - k.ticket, ticket: k.ticket)
+  }
+}
+
+/// The words of a search such as "Area|HDI", or nil when it is more of a pattern than that.
+func plainWords(_ query: String) -> [String]? {
+  if query.rangeOfCharacter(from: CharacterSet(charactersIn: "\\.[](){}*+?^$")) != nil { return nil }
+  let words = query.split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+  return words.isEmpty ? nil : words
 }
 
 /// The lines a pattern is found in; of long ones, the words around it.
-func matching(_ all: [String], _ query: String) -> [String] {
-  let re = try? NSRegularExpression(pattern: query, options: .caseInsensitive)
+func matching(_ all: [String], _ query: String, uncut: Bool = false) -> [String] {
+  let found = matching(all, pattern: query, uncut: uncut)
+  guard found.isEmpty, let words = plainWords(query) else { return found }
+  // "km2" may be written "km 2", and a label may be broken over two lines.
+  let loose = words.map { w in w.filter { !$0.isWhitespace }.map { NSRegularExpression.escapedPattern(for: String($0)) }.joined(separator: "\\s*") }.joined(separator: "|")
+  return matching(all, pattern: loose, uncut: uncut)
+}
+func matching(_ all: [String], pattern: String, uncut: Bool) -> [String] {
+  let re = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive)
   func spans(_ l: String) -> [Range<String.Index>] {
     if let re { return re.matches(in: l, range: NSRange(l.startIndex..., in: l)).compactMap { Range($0.range, in: l) } }
-    return l.range(of: query, options: .caseInsensitive).map { [$0] } ?? []
+    return l.range(of: pattern, options: .caseInsensitive).map { [$0] } ?? []
   }
-  var seen = Set<String>()
-  return all.compactMap { l in
+  var order: [String] = [], count: [String: Int] = [:]
+  for l in all {
     let found = spans(l)
-    guard let first = found.first else { return nil }
+    guard let first = found.first else { continue }
     var out = l
-    if l.count > 420 {
+    if l.count > 420, !uncut {
       var parts: [Range<String.Index>] = []
       for f in found.prefix(6) {
         let from = l.index(f.lowerBound, offsetBy: -130, limitedBy: l.startIndex) ?? l.startIndex, to = l.index(f.upperBound, offsetBy: 170, limitedBy: l.endIndex) ?? l.endIndex
         if let p = parts.last, p.upperBound >= from { parts[parts.count - 1] = p.lowerBound..<max(to, p.upperBound) } else { parts.append(from..<to) }
       }
       out = (first.lowerBound > l.startIndex && parts[0].lowerBound > l.startIndex ? "…" : "") + parts.map { String(l[$0]) }.joined(separator: " … ") + (parts.last!.upperBound < l.endIndex ? "…" : "")
+      if found.count > 6 { out += " (\(found.count - 6) more in this text)" }
     }
-    return seen.insert(out).inserted ? out : nil
+    if count[out] == nil { order.append(out) }
+    count[out, default: 0] += 1
   }
+  return order.map { count[$0]! > 1 ? "\($0) (\(count[$0]!) times)" : $0 }
 }
 
 /// How well a label answers to what was asked for. Lower is better.

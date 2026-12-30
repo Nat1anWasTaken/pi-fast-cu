@@ -339,10 +339,18 @@ extension App {
     case "go": try go(words, new: step["new"] as? Bool ?? false, here: step["here"] as? Bool ?? false)
     case "wait":
       if words.isEmpty { pause(min(step["ms"] as? Double ?? 300, 5000)); return }
+      var further: Search?, looked: Double?
+      defer { further?.stop() }
       let start = now(), until = start + min(step["ms"] as? Double ?? 6000, 60000), gone = step["gone"] as? Bool ?? false
       while true {
         read(); try check()
-        let seen = sees(words)
+        var seen = sees(words)
+        // Off screen counts too. That takes longer, so it is looked at on the side.
+        if !seen.there, shot.hidden > 0 || (shot.long && !gone && now() > until) {
+          let due = looked.map { now() - $0 > 1500 } ?? (gone || now() - start > 250)
+          if further == nil, due || now() > until { further = lookFurther(within: 3000) }
+          if let w = gone || now() > until ? further?.wait() : further?.result { seen = (hides(words, in: w), true); further = nil; looked = now() } else if gone { seen = (true, false) }
+        }
         // "Saved" may still be there from the last time. A new one is given a moment.
         if gone ? !seen.there : seen.there && (seen.new || now() - start > 1500) { return }
         if now() > until { throw Failure(message: "\"\(words)\" \(gone ? "is still there" : "did not appear")") }
@@ -412,7 +420,7 @@ extension App {
       if let menu = elements(e, "AXChildren").first(where: { text($0, "AXRole") == "AXMenu" }) {
         let all = elements(menu, "AXChildren").map { ($0, text($0, "AXTitle").isEmpty ? text($0, "AXValue") : text($0, "AXTitle")) }
         if let hit = all.compactMap({ x in rank(x.1, option).map { (x.0, $0) } }).min(by: { $0.1 < $1.1 }) { _ = act(hit.0, "AXPress"); pause(40); return }
-        if !all.isEmpty { throw Failure(message: "no option \"\(option)\"; there are: " + all.map(\.1).filter { !$0.isEmpty }.prefix(40).joined(separator: ", ")) }
+        if !all.isEmpty { throw Failure(message: "no option \"\(option)\"; there are: " + all.map(\.1).filter { !$0.isEmpty }.joined(separator: ", ")) }
       }
       read()
       let found = pick(option, in: shot.items.filter { $0.id != i.id })

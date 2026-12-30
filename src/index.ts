@@ -19,6 +19,7 @@ const Step = Type.Object({
   ms: Type.Optional(Type.Integer({ description: "wait: longest, 6000 by default" })),
   new: Type.Optional(Type.Boolean({ description: "go: in one more tab" })),
   here: Type.Optional(Type.Boolean({ description: "go: in the tab the user has open" })),
+  full: Type.Optional(Type.Boolean({ description: "read: also what is off screen, uncut" })),
   optional: Type.Optional(Type.Boolean({ description: "Go on if it cannot be done, as for a banner that may not be there" })),
   app: Type.Optional(Type.String({ description: "Switch to this app from this step on" })),
 });
@@ -26,10 +27,10 @@ const Step = Type.Object({
 const Parameters = Type.Object({
   app: Type.String({ description: "Name or bundle id. Opened if it is not running" }),
   steps: Type.Optional(Type.Array(Step)),
-  find: Type.Optional(Type.String({ description: "Answer only with lines that match this regex, from the whole page" })),
+  find: Type.Optional(Type.String({ description: "Answer only with lines that match this regex, from the whole page. With full, whole lines and every row off screen" })),
   shot: Type.Optional(Type.Boolean({ description: "Add a screenshot of the window" })),
-  full: Type.Optional(Type.Boolean({ description: "Everything again, not only what changed" })),
-  from: Type.Optional(Type.Integer({ description: "Go on from this line of a long answer" })),
+  full: Type.Optional(Type.Boolean({ description: "Everything there is: also off screen, left out, or cut short with …" })),
+  from: Type.Optional(Type.Integer({ description: "Go on with a cut answer: the number at its end. Goes alone, without steps" })),
 });
 
 const DESCRIPTION = `Read and operate Mac apps, web browsers included, in the background: the user's pointer, focus and clipboard are left alone.

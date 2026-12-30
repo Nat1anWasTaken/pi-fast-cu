@@ -162,7 +162,40 @@ same(marks[2] == marks[5], false, "the same button in another row has another ma
 let long = String(repeating: "word ", count: 300) + "the needle here " + String(repeating: "word ", count: 300)
 let cut = matching([long, "short needle", "none"], "needle")
 same(cut.count, 2, "matching lines"); same(cut[0].count < 420 && cut[0].contains("the needle here"), true, "the words around a match")
-same(clip((1...5).map { "line \($0)" }, budget: 14), "line 1\nline 2\n(3 more lines: pass find, or from: 2)", "a long answer is cut and says how to go on")
+same(matching(["Area 377,975 km 2"], "km2"), ["Area 377,975 km 2"], "a gap in between does not hide a word")
+same(matching(["km2 here", "km 2 there"], "km2"), ["km2 here"], "but what matches as it is written comes first")
+same(matching(["Delete", "Delete", "Save"], "Delete"), ["Delete (2 times)"], "the same line twice is counted, not dropped")
+same(matching([(1...9).map { "needle \($0) " + String(repeating: "word ", count: 90) }.joined()], "needle")[0].hasSuffix("(3 more in this text)"), true, "matches left out of a long text are counted")
+same(matching([long], "needle", uncut: true)[0].count, long.count, "uncut is uncut")
+
+// A cut answer says what is left, and every part can be had
+let five = Answer((1...5).map { "line \($0)" }, budget: 14)
+let first = five.part()
+same(first, "line 1\nline 2\n(3 more lines: call again with from: 2)", "a long answer is cut and says how to go on")
+same(Answer.goOn(from: 2), "line 3\nline 4\n(1 more line: call again with from: 4)", "the next part")
+same(Answer.goOn(from: 4), "line 5", "the last part says nothing of more")
+let other = Answer(["a", "b"], budget: 1).part()
+same(other, "a\n(1 more line: call again with from: 1000001)", "a second answer has numbers of its own")
+same(Answer.goOn(from: 1_000_001), "b", "and does not mix with the first"); same(Answer.goOn(from: 4), "line 5", "which is still there")
+same(Answer.goOn(from: 77_000_000), nil, "a number that was never given")
+var batches = [["x1", "x2"], [], ["x2", "x3"]]
+let lazy = Answer([], budget: 6, left: 3) { batches.isEmpty ? ([], 0) : (batches.removeFirst(), batches.count) }
+same(lazy.part(), "x1\nx2\n(up to 2 more matches: call again with from: 2000002)", "places not looked at yet are counted")
+same(Answer.goOn(from: 2_000_002), "x3", "and looked at when wanted, without repeats")
+
+let phrase = Answer(["one"], last: Answer.Last(what: "split places were not looked at", look: { (["two"], 0) }))
+same(phrase.part(), "one\n(split places were not looked at: from: 3000001 does)", "what was not looked at is said")
+same(Answer.goOn(from: 3_000_001), "two", "and looked at when asked"); same(Answer.goOn(from: 3_000_002), "nothing more", "to the end")
+
+// Everything means everything
+let essay = String(repeating: "word ", count: 400) + "the very end"
+let texty = page("AXStaticText \(essay)\nAXButton \(String(repeating: "long ", count: 40))label")
+same(lines(items(from: texty, browser: false)).map(\.text).allSatisfy { $0.hasSuffix("…") }, true, "a long text and a long label are cut, and show it")
+let entire = lines(items(from: texty, browser: false, uncut: true), uncut: true).map(\.text)
+same(entire[0].hasSuffix("the very end") && entire[1].hasSuffix("label"), true, "uncut they are whole")
+same(lines(items(from: page("AXButton", web: false), browser: false)).count, 0, "a native button without a name is left out")
+same(lines(items(from: page("AXButton", web: false), browser: false, uncut: true)).count, 1, "but not from everything")
+same(plainWords("Area|HDI") ?? [], ["Area", "HDI"], "words"); same(plainWords("a.*b"), nil, "a pattern")
 same(sentence(["a", "(", "b", ")", ",", "c"]), "a (b), c", "punctuation")
 
 // Keys

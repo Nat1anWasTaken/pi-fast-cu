@@ -47,7 +47,12 @@ func open(_ name: String, launch: Bool = true) throws -> App {
   let until = now() + 4000
   while app.window() == nil, now() < until { pause(30) }
   // A browser needs a moment to build the tree of its page for the first time.
-  if app.browser { let end = now() + 1500; while app.read().items.isEmpty || app.webs.isEmpty, now() < end { pause(40) } }
+  if app.browser { let end = now() + 1500; while app.read().items.isEmpty || app.webs.isEmpty, now() < end { pause(40) } } else {
+    // So does a page inside another app. Until then there is a big empty box where it will be.
+    let end = now() + 1000
+    app.read()
+    while app.raws.count < 40, app.webs.isEmpty, app.hollow(), now() < end { pause(40); app.read() }
+  }
   return app
 }
 
@@ -106,9 +111,17 @@ func handle(_ q: [String: Any]) -> [String: Any] {
     return a
   }
   do {
+    // The next part of a long answer is there already.
+    if let from = q["from"] as? Int, from > 0 {
+      if let steps = q["steps"] as? [Step], !steps.isEmpty { throw Failure(message: "from goes on with an answer that was cut, and goes alone; the steps were not done") }
+      guard let part = Answer.goOn(from: from) else { throw Failure(message: "there is no answer to go on with from \(from); from is the number at the end of one that was cut") }
+      said.append(part)
+      return answer()
+    }
     guard let name = q["app"] as? String, !name.isEmpty else { throw Failure(message: "app is missing") }
     var app = try open(name)
-    let steps = q["steps"] as? [Step] ?? [], find = q["find"] as? String, full = q["full"] as? Bool ?? false
+    let steps = q["steps"] as? [Step] ?? [], find = q["find"] as? String
+    var full = q["full"] as? Bool ?? false
     app.menuOpen = app.menuOpen && !steps.isEmpty
     // What was read ahead while the model wrote this call still holds.
     if steps.isEmpty || now() - app.shot.at > 1200 || app.shot.items.isEmpty { if steps.isEmpty && now() - app.shot.at < 120 && !app.shot.items.isEmpty {} else { app.read() } }
@@ -128,12 +141,13 @@ func handle(_ q: [String: Any]) -> [String: Any] {
         if let other = step["app"] as? String, !other.isEmpty { settle(); app = try open(other); app.read(); before = app.shot; picture = app.pixels() }
         switch what {
         case "read" where n == steps.count - 1 && (step["text"] ?? step["find"]) == nil:
+          if step["full"] as? Bool ?? false { full = true }
           last = "look"; continue  // the answer says it anyway
         case "read":
           settle()
-          let part = app.report(app.shot, full: true, find: step["text"] as? String ?? step["find"] as? String)
+          let part = app.report(app.shot, whole: true, everything: step["full"] as? Bool ?? false, find: step["text"] as? String ?? step["find"] as? String)
           said.append(part)
-        case "copy": said.append("copied:\n" + clip(try app.copy().components(separatedBy: "\n")))
+        case "copy": said.append("copied:\n" + Answer(try app.copy().components(separatedBy: "\n")).part())
         case "shot": settle(); pictures.append(try app.screenshot()); said.append("(screenshot of \(app.name))")
         default:
           if what == "click", leaving == nil, let i = try? app.find(step["on"], near: step["near"] as? String, timeout: 0), i.role == "link", i.web, let e = try? app.live(i), let to = (attribute(e, "AXURL") as? URL)?.absoluteString, to.hasPrefix("http"), app.bare(to) != app.bare(app.shot.url) { leaving = app.shot.url }
@@ -142,7 +156,7 @@ func handle(_ q: [String: Any]) -> [String: Any] {
         }
         last = what
       } catch let f as Failure {
-        if step["optional"] as? Bool ?? false { continue }
+        if step["optional"] as? Bool ?? false { said.append("skipped step \(n + 1) (\(what)): " + (f.message.components(separatedBy: "\n").first ?? "")); continue }
         said.append((steps.count > 1 ? "step \(n + 1) of \(steps.count) (\(what)) failed: " : "failed: ") + f.message + (n > 0 ? "\nthe steps before it were done" : "") + (n + 1 < steps.count ? (n > 0 ? ", those after it were not" : "\nthe steps after it were not done") : ""))
         ok = false; break
       }
@@ -154,7 +168,7 @@ func handle(_ q: [String: Any]) -> [String: Any] {
     if q["shot"] as? Bool ?? false { do { pictures.append(try app.screenshot()) } catch let f as Failure { said.append(f.message) } }
     var s = app.shot
     if s.loading || s.items.isEmpty, steps.isEmpty { s = app.rest(from: s, picture: nil) }
-    said.append(app.report(s, full: full, find: find, from: q["from"] as? Int ?? 0))
+    said.append(app.report(s, everything: full, find: find))
   } catch { ok = false; said.append((error as? Failure)?.message ?? "\(error)") }
   return answer()
 }

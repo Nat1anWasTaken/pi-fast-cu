@@ -6,6 +6,7 @@ struct Snapshot {
   var items: [Item] = [], title = "", url = "", loading = false
   var long = false  // a page too long to read whole: this is what is on screen
   var cut = false
+  var hidden = 0  // rows of long lists that are off screen
   var hash = 0, ms = 0.0, at = 0.0
 }
 
@@ -22,6 +23,8 @@ let nativeNames = ["AXRole", "AXTitle", "AXDescription", "AXValue", "AXEnabled",
 let webNames = ["AXRole", "AXTitle", "AXDescription", "AXValue", "AXEnabled", "AXParent"] as CFArray
 let spareNames = ["AXPlaceholderValue", "AXHelp", "AXIdentifier"] as CFArray
 let wholePage = 1500, mostNodes = 8000, manyRows = 60
+// Reading everything, for those who ask: far more, but not for ever.
+let everyNode = 60000, everyCap = 8000.0
 
 // How long nothing may change before the app counts as at rest, and how long to wait for that.
 let quiet = 70.0, typedQuiet = 200.0, nothing = 280.0, webNothing = 450.0, restCap = 900.0, loadCap = 10000.0
@@ -43,6 +46,7 @@ final class App {
   var earlier = Set<String>()  // what could be read before the last thing that was done
   var woken = false
   var stuck = false  // it does not answer
+  var raws: [Raw] = [], made: [AXUIElement] = []  // of the last reading
 
   init(_ running: NSRunningApplication) {
     pid = running.processIdentifier; name = running.localizedName ?? "?"; bundle = running.bundleIdentifier ?? ""
@@ -115,57 +119,108 @@ final class App {
     throw Failure(message: kill(pid, 0) == 0 ? "\(name) is not responding: it is busy or has hung" : "\(name) has quit")
   }
 
-  @discardableResult
-  func read(deep: Bool = false) -> Snapshot {
+  /// What a walk through the window brings back. It changes nothing in the app's record, so it can be made on the side.
+  struct Walk {
+    var s = Snapshot(), raws: [Raw] = [], made: [AXUIElement] = [], webs: [AXUIElement] = [], address: AXUIElement?
+  }
+
+  func walk(_ top: AXUIElement, menus: Bool = false, deep: Bool = false, within cap: Double = everyCap, unless stopped: () -> Bool = { false }) -> Walk {
     let began = now()
-    var s = Snapshot(), raws: [Raw] = [], made: [AXUIElement] = []
-    webs = []; address = nil
-    stuck = !answers()
-    if !stuck, let top = window() {
-      s.title = tidy(text(top, "AXTitle"))
-      var stack: [(AXUIElement, Int, Bool, Bool)] = [(top, -1, false, false)]
-      if menuOpen { for e in elements(root, "AXChildren") where text(e, "AXRole") == "AXMenu" { stack.append((e, 0, false, false)) } }
-      while let (e, parent, web, bar) = stack.popLast() {
-        if raws.count >= mostNodes { s.cut = true; break }
-        guard let v = many(e, nativeNames) else { continue }
-        let role = v[0] as? String ?? "AXUnknown"
-        if role == "AXWebArea", readPage(e, parent, deep, &s, &raws, &made) { continue }
-        var raw = Raw(role: role, title: v[1] as? String ?? "", desc: v[2] as? String ?? "", value: plain(v[3]), enabled: v[4] as? Bool ?? true, parent: parent, web: web || role == "AXWebArea")
-        name(&raw, e)
-        var kids = v[5] as? [AXUIElement] ?? []
-        if !deep, !raw.web, let few = onScreen(e, role, kids.count) { raw.note = "\(few.of), \(few.shown.count) on screen"; kids = few.shown }
-        if address == nil, bar, !raw.web, role == "AXTextField" || role == "AXComboBox" { address = e }
-        raws.append(raw); made.append(e)
-        let index = raws.count - 1, inBar = bar || (browser && role == "AXToolbar")
-        for kid in kids.reversed() { stack.append((kid, index, raw.web, inBar)) }
-      }
+    var w = Walk()
+    w.s.title = tidy(text(top, "AXTitle"))
+    var stack: [(AXUIElement, Int, Bool, Bool)] = [(top, -1, false, false)]
+    if menus { for e in elements(root, "AXChildren") where text(e, "AXRole") == "AXMenu" { stack.append((e, 0, false, false)) } }
+    while let (e, parent, web, bar) = stack.popLast() {
+      if w.raws.count >= (deep ? everyNode : mostNodes) || (deep && (now() - began > cap || stopped())) { w.s.cut = true; break }
+      guard let v = many(e, nativeNames) else { continue }
+      let role = v[0] as? String ?? "AXUnknown"
+      if role == "AXWebArea", readPage(e, parent, deep ? began + cap : nil, &w) { continue }
+      var raw = Raw(role: role, title: v[1] as? String ?? "", desc: v[2] as? String ?? "", value: plain(v[3]), enabled: v[4] as? Bool ?? true, parent: parent, web: web || role == "AXWebArea")
+      name(&raw, e)
+      var kids = v[5] as? [AXUIElement] ?? []
+      if !deep, !raw.web, let few = onScreen(e, role, kids.count) { raw.note = "\(few.of), \(few.shown.count) on screen"; w.s.hidden += few.all - few.shown.count; kids = few.shown }
+      if w.address == nil, bar, !raw.web, role == "AXTextField" || role == "AXComboBox" { w.address = e }
+      w.raws.append(raw); w.made.append(e)
+      let index = w.raws.count - 1, inBar = bar || (browser && role == "AXToolbar")
+      for kid in kids.reversed() { stack.append((kid, index, raw.web, inBar)) }
     }
-    for (k, r) in raws.enumerated() where !r.web && ["AXTable", "AXOutline", "AXList"].contains(r.role) {
-      let on = Set(elements(made[k], r.role == "AXList" ? "AXSelectedChildren" : "AXSelectedRows").map(Key.init))
+    for (k, r) in w.raws.enumerated() where !r.web && ["AXTable", "AXOutline", "AXList"].contains(r.role) {
+      let on = Set(elements(w.made[k], r.role == "AXList" ? "AXSelectedChildren" : "AXSelectedRows").map(Key.init))
       if on.isEmpty { continue }
-      for j in (k + 1)..<max(k + 1, raws.count) where raws[j].parent == k && on.contains(Key(element: made[j])) { raws[j].selected = true }
+      for j in (k + 1)..<max(k + 1, w.raws.count) where w.raws[j].parent == k && on.contains(Key(element: w.made[j])) { w.raws[j].selected = true }
     }
-    s.items = items(from: raws, browser: browser)
-    identify(&s.items, made)
+    w.s.items = items(from: w.raws, browser: browser, uncut: deep)
+    return w
+  }
+
+  @discardableResult
+  func read() -> Snapshot {
+    let began = now()
+    stuck = !answers()
+    var w = Walk()
+    if !stuck, let top = window() { w = walk(top, menus: menuOpen) }
+    identify(&w.s.items, w.made)
     var h = Hasher()
-    h.combine(s.title); h.combine(s.url); h.combine(s.loading)
-    for i in s.items { h.combine(i.id); h.combine(i.label); h.combine(i.value); h.combine(i.enabled); h.combine(i.selected) }
-    s.hash = h.finalize(); s.at = now(); s.ms = s.at - began
-    shot = s
+    h.combine(w.s.title); h.combine(w.s.url); h.combine(w.s.loading)
+    for i in w.s.items { h.combine(i.id); h.combine(i.label); h.combine(i.value); h.combine(i.enabled); h.combine(i.selected) }
+    w.s.hash = h.finalize(); w.s.at = now(); w.s.ms = w.s.at - began
+    (shot, webs, address, raws, made) = (w.s, w.webs, w.address, w.raws, w.made)
+    return w.s
+  }
+
+  /// All there is, also what is off screen, with no text cut short. What the agent has seen so far stays as it was.
+  func everything(within cap: Double = everyCap) -> Snapshot {
+    guard let top = window() else { return Snapshot() }
+    return finished(walk(top, deep: true, within: cap))
+  }
+  func finished(_ w: Walk) -> Snapshot {
+    var s = w.s
+    identify(&s.items, w.made, passing: true)
     return s
   }
 
+  /// The same on the side, while the screen goes on being watched.
+  final class Search {
+    private let lock = NSLock()
+    private var found: Walk?, off = false
+    let began = now()
+    init(_ app: App, _ top: AXUIElement, within cap: Double) {
+      let t = Thread { [self] in let w = app.walk(top, deep: true, within: cap, unless: { self.isOff }); lock.lock(); found = w; lock.unlock() }
+      t.stackSize = 1 << 21; t.start()
+    }
+    private var isOff: Bool { lock.lock(); defer { lock.unlock() }; return off }
+    /// Nobody waits for it any more; it leaves the app alone at once.
+    func stop() { lock.lock(); off = true; lock.unlock() }
+    var result: Walk? { lock.lock(); defer { lock.unlock() }; return found }
+    func wait() -> Walk { while true { if let r = result { return r }; pause(5) } }
+  }
+  func lookFurther(within cap: Double) -> Search? { window().map { Search(self, $0, within: cap) } }
+
+  /// The last reading again with every text whole, which asks the app nothing.
+  func whole(_ s: Snapshot) -> [Item] {
+    if !raws.contains(where: { $0.value.utf8.count > labelMost || $0.title.utf8.count > labelMost || $0.desc.utf8.count > labelMost }) { return s.items }
+    var list = items(from: raws, browser: browser, uncut: true)
+    identify(&list, made, passing: true)
+    return list
+  }
+
+  /// Whether some big part of the window has nothing in it, as a page that is not built yet.
+  func hollow() -> Bool {
+    let parents = Set(raws.map(\.parent))
+    return raws.indices.contains { k in ["AXGroup", "AXScrollArea", "AXUnknown"].contains(raws[k].role) && !parents.contains(k) && (frame(made[k]).map { $0.width > 200 && $0.height > 150 } ?? false) }
+  }
+
   /// Long lists: the rows in sight. SwiftUI takes milliseconds for each element, and nobody wants 2,000 rows.
-  func onScreen(_ e: AXUIElement, _ role: String, _ kids: Int) -> (shown: [AXUIElement], of: String)? {
+  func onScreen(_ e: AXUIElement, _ role: String, _ kids: Int) -> (shown: [AXUIElement], all: Int, of: String)? {
     if role == "AXTable" || role == "AXOutline" {
       var n: CFIndex = 0
       guard AXUIElementGetAttributeValueCount(e, "AXRows" as CFString, &n) == .success, n > manyRows else { return nil }
       let shown = elements(e, "AXVisibleRows")
-      return shown.isEmpty || shown.count >= n ? nil : (shown, "\(n) rows")
+      return shown.isEmpty || shown.count >= n ? nil : (shown, n, "\(n) rows")
     }
     if role == "AXList", kids > manyRows {
       let shown = elements(e, "AXVisibleChildren")
-      return shown.isEmpty || shown.count >= kids ? nil : (shown, "\(kids) entries")
+      return shown.isEmpty || shown.count >= kids ? nil : (shown, kids, "\(kids) entries")
     }
     return nil
   }
@@ -177,23 +232,25 @@ final class App {
     raw.desc = many(e, spareNames)?.compactMap { $0 as? String }.first { !$0.isEmpty } ?? ""
   }
 
-  func readPage(_ web: AXUIElement, _ parent: Int, _ deep: Bool, _ s: inout Snapshot, _ raws: inout [Raw], _ made: inout [AXUIElement]) -> Bool {
-    let limit = deep ? 40000 : wholePage
+  func readPage(_ web: AXUIElement, _ parent: Int, _ deadline: Double?, _ w: inout Walk) -> Bool {
+    let deep = deadline != nil, limit = deep ? everyNode : wholePage
     guard var found = search(web, limit: limit) else { return false }
-    if !deep, found.count >= limit, let few = search(web, visible: true, limit: 3000) { found = few; s.long = true }
+    if !deep, found.count >= limit, let few = search(web, visible: true, limit: 3000) { found = few; w.s.long = true }
     let v = many(web, ["AXURL", "AXLoaded", "AXTitle"] as CFArray)
     let url = (v?[0] as? URL)?.absoluteString ?? ""
-    if s.url.isEmpty { s.url = url }
-    if v?[1] as? Bool == false || (found.isEmpty && !url.isEmpty && !url.hasPrefix("about:")) { s.loading = true }
-    webs.append(web)
-    raws.append(Raw(role: "AXWebArea", title: v?[2] as? String ?? "", parent: parent, web: true)); made.append(web)
-    var at = [Key(element: web): raws.count - 1]
-    let top = raws.count - 1
-    append(found, &at, top, &raws, &made)
+    if w.s.url.isEmpty { w.s.url = url }
+    if v?[1] as? Bool == false || (found.isEmpty && !url.isEmpty && !url.hasPrefix("about:")) { w.s.loading = true }
+    w.webs.append(web)
+    w.raws.append(Raw(role: "AXWebArea", title: v?[2] as? String ?? "", parent: parent, web: true)); w.made.append(web)
+    var at = [Key(element: web): w.raws.count - 1]
+    let top = w.raws.count - 1
+    if !append(found, &at, top, &w.raws, &w.made, until: deadline) || (deep && found.count >= limit) { w.s.cut = true }
     return true
   }
-  func append(_ found: [AXUIElement], _ at: inout [Key: Int], _ top: Int, _ raws: inout [Raw], _ made: inout [AXUIElement]) {
-    for e in found {
+  @discardableResult
+  func append(_ found: [AXUIElement], _ at: inout [Key: Int], _ top: Int, _ raws: inout [Raw], _ made: inout [AXUIElement], until deadline: Double? = nil) -> Bool {
+    for (n, e) in found.enumerated() {
+      if let deadline, n % 64 == 0, now() > deadline { return false }
       let key = Key(element: e)
       guard at[key] == nil, let v = many(e, webNames) else { continue }
       let up = CFGetTypeID(v[5]) == AXUIElementGetTypeID() ? at[Key(element: v[5] as! AXUIElement)] : nil
@@ -202,6 +259,7 @@ final class App {
       at[key] = raws.count
       raws.append(raw); made.append(e)
     }
+    return true
   }
 
   /// Gives each element its number: the one it had, or the one its lost twin had, or a new one.
@@ -275,46 +333,108 @@ final class App {
 
   // MARK: Telling
 
-  func report(_ s: Snapshot, full: Bool, find query: String?, from start: Int = 0) -> String {
+  /// `whole`: all of what was read and not only what changed. `everything`: also what is off screen, left out or cut short.
+  func report(_ s: Snapshot, whole: Bool = false, everything all: Bool = false, find query: String?) -> String {
     var head = name + ": " + (browser && !webs.isEmpty ? tidy(text(webs[0], "AXTitle")) : s.title)
-    if !s.url.isEmpty { head += " " + (s.url.count > 140 ? s.url.prefix(140) + "…" : s.url) }
+    if !s.url.isEmpty { head += " " + (s.url.count > 140 && !all ? s.url.prefix(140) + "…" : s.url) }
     if s.loading { head += " (still loading)" }
-    if s.cut { head += " (cut, too many elements)" }
-    if let query, !query.isEmpty { return head + "\n" + looked(for: query, s) }
-    let new = lines(s.items)
-    let sameURL = bare(s.url) == bare(shownURL)
+    if let query, !query.isEmpty { return head + "\n" + looked(for: query, s, everything: all) }
+    let new = lines(s.items), sameURL = bare(s.url) == bare(shownURL), partial = s.long || s.hidden > 0
     defer { shown = new; shownURL = s.url }
     if let focus = element(root, "AXFocusedUIElement"), let id = ids[Key(element: focus)], s.items.contains(where: { $0.id == id && fields.contains($0.role) }) { head += " (typing goes to \(id))" }
-    if !full, start == 0, sameURL, let old = shown, let what = changes(from: old, to: new) { return head + (what == "no change" ? "\nno change" : "\nchanged:\n" + clip(what.components(separatedBy: "\n"))) }
+    if all {
+      let deep = partial || s.cut ? everything() : nil
+      if deep?.cut ?? false { head += " (cut: there is more than could be read in \(Int(everyCap / 1000)) s; find a part of it, or scroll)" }
+      return head + "\n" + Answer(lines(deep?.items ?? self.whole(s), toolbar: true, uncut: true).map(\.text)).part()
+    }
+    // What is left out is said, always.
+    if s.cut { head += " (cut: too many elements; full reads on)" }
+    if !whole, sameURL, let old = shown, let what = changes(from: old, to: new) {
+      if partial { head += " (only what is on screen)" }
+      return head + (what == "no change" ? "\nno change" : "\nchanged:\n" + Answer(what.components(separatedBy: "\n")).part())
+    }
     for tip in tips where s.url.contains(tip.host) && tipped.insert(tip.host).inserted { head += "\n(\(tip.text))" }
     if s.long {
-      head += "\n(a long page, this is the part on screen; find searches all of it)"
+      head += "\n(a long page, this is the part on screen; find searches all of it, full reads all of it)"
       if !sameURL || shown == nil, let web = webs.first, let all = search(web, ["AXHeadingSearchKey"], limit: 60) {
         let names = all.map { tidy(text($0, "AXTitle").isEmpty ? text($0, "AXDescription") : text($0, "AXTitle"), 40) }.filter { !$0.isEmpty }
         if names.count > 3 { head += "\nsections: " + tidy(names.joined(separator: " · "), 700) }
       }
     }
+    if s.hidden > 0 { head += "\n(of long lists only the rows on screen; find and labels reach the others, full lists all)" }
     // The tabs are told again only when they have changed.
-    let tabs = new.first { $0.text.hasPrefix("tabs: ") }?.text ?? ""
-    let rest = tabs == shownTabs && !full ? new.filter { $0.text != tabs } : new
+    let tabs = new.first { $0.text.hasPrefix("tabs: ") }?.text ?? "", same = !tabs.isEmpty && tabs == shownTabs
     shownTabs = tabs
-    return head + "\n" + clip(rest.map(\.text), from: start)
+    var out: [String] = []
+    if s.items.contains(where: { $0.place == .toolbar }) { out.append("the browser's toolbar") }
+    if same { out.append("the tabs, which are as before") }
+    let unnamed = raws.filter { $0.role == "AXButton" && !$0.web && $0.title.isEmpty && $0.desc.isEmpty && $0.value.isEmpty }.count
+    if unnamed > 0 { out.append("\(unnamed) button\(unnamed == 1 ? "" : "s") without a name") }
+    if !out.isEmpty { head += "\n(not listed: \(out.joined(separator: ", ")); full lists them)" }
+    return head + "\n" + Answer((same ? new.filter { $0.text != tabs } : new).map(\.text)).part()
   }
   func bare(_ url: String) -> String { String(url.prefix { $0 != "#" }) }
 
-  func looked(for query: String, _ s: Snapshot) -> String {
-    var found = matching(lines(s.items, toolbar: true).map(\.text), query)
-    if s.long {
-      let words = query.split(separator: "|").map(String.init)
-      if words.allSatisfy({ $0.rangeOfCharacter(from: CharacterSet(charactersIn: "\\.[](){}*+?^$")) == nil }) {
+  func looked(for query: String, _ s: Snapshot, everything all: Bool) -> String {
+    let words = plainWords(query)
+    // A page too long to read whole is asked for the words itself.
+    if s.long, !all, let words {
+      let answers = words.map { w in (w, places(of: w)) }
+      if words.count == 1, let a = answers[0].1 { return a.part() }
+      if answers.contains(where: { $0.1 != nil }) {
+        let deep = answers.contains { $0.1 == nil } ? lines(everything().items, toolbar: true, uncut: true).map(\.text) : []
         // Each word gets its share, so that a common one does not crowd out the rest.
-        return words.map { w in
-          let some = around(webs.flatMap { search($0, text: w, limit: 40) ?? [] }, w)
-          return (words.count > 1 ? "\(w):\n" : "") + (some.isEmpty ? "nothing" : clip(some, budget: max(1500, 7000 / words.count)))
+        return answers.map { w, a in
+          if let a { return "\(w):\n" + a.part() }
+          let found = matching(deep, w)
+          return "\(w):\n" + (found.isEmpty ? "nothing on the whole page" : Answer(found, budget: max(1500, 7000 / words.count)).part())
         }.joined(separator: "\n")
-      } else { found = matching(lines(read(deep: true).items).map(\.text), query); read() }
+      }
     }
-    return found.isEmpty ? "nothing matches \(query)" : clip(found, budget: 7000)
+    if !all, !s.long {
+      let found = matching(lines(self.whole(s), toolbar: true, uncut: true).map(\.text), query)
+      if !found.isEmpty { return Answer(found, budget: 7000).part() + (s.hidden > 0 ? "\n(\(s.hidden) rows off screen were not searched; full searches them too)" : "") }
+      if s.hidden == 0, !s.cut { return "nothing matches \(query)" }
+    }
+    // Before "nothing" is said, or when all is asked for, all is searched.
+    let deep = s.long || s.hidden > 0 || s.cut ? everything() : nil
+    let found = matching(lines(deep?.items ?? self.whole(s), toolbar: true, uncut: true).map(\.text), query, uncut: all)
+    let bounds = deep?.cut ?? false ? " in as much as could be read in \(Int(everyCap / 1000)) s, which is not all" : s.long ? " on the whole page" : s.hidden > 0 ? ", off screen rows included" : ""
+    return found.isEmpty ? "nothing matches \(query)" + bounds : Answer(found, budget: all ? 14000 : 7000).part() + (deep?.cut ?? false ? "\n(searched\(bounds))" : "")
+  }
+
+  /// Where some words are on a long page, looked up as far as they are wanted. nil when they are nowhere.
+  func places(of words: String, budget: Int = 7000) -> Answer? {
+    var left = webs.flatMap { search($0, text: words, limit: 5000) ?? [] }[...]
+    func some() -> (lines: [String], left: Int) {
+      let batch = Array(left.prefix(40)); left = left.dropFirst(40)
+      return (around(batch, words), left.count)
+    }
+    // The page knows each piece of text by itself, and bold or a link splits a phrase. So look for its rarest word,
+    // and for all of it in the line around that. This takes longer: at once only when there is nothing else to tell.
+    let parts: [Substring] = words.split(separator: " ")
+    func split() -> (lines: [String], left: Int) {
+      if left.isEmpty {
+        var rarest: [AXUIElement]?
+        for p in parts {
+          let hits = webs.flatMap { search($0, text: String(p), limit: 5000) ?? [] }
+          if hits.count < rarest?.count ?? Int.max { rarest = hits }
+        }
+        left = (rarest ?? [])[...]
+      }
+      return some()
+    }
+    let first = some().lines
+    if !first.isEmpty {
+      var last: Answer.Last?
+      if parts.count > 1 { last = Answer.Last(what: "places where bold or a link splits these words were not looked at", look: split) }
+      return Answer(first, budget: budget, left: left.count, more: some, last: last)
+    }
+    guard parts.count > 1 else { return nil }
+    var lines: [String] = []
+    let began = now()
+    repeat { lines = split().lines } while lines.isEmpty && !left.isEmpty && now() - began < 1500
+    return lines.isEmpty ? nil : Answer(lines, budget: budget, left: left.count, more: some)
   }
 
   /// The lines that hold these elements: the paragraph or the table row around each.
@@ -336,7 +456,7 @@ final class App {
         let rows = elements(table, "AXChildren")
         if let k = rows.firstIndex(where: { CFEqual($0, top) }) { for r in rows[(k + 1)...].prefix(3) { if at[Key(element: r)] != nil || elements(r, "AXChildren").count == 1 { break }; stack.insert((r, -2), at: 0) } }
       }
-      while let (x, from) = stack.popLast(), n < 120 {
+      while let (x, from) = stack.popLast(), n < 400 {
         let parent = max(from, 0)
         if from == -2 { under.insert(raws.count) }
         n += 1
@@ -349,12 +469,12 @@ final class App {
         for kid in (v[5] as? [AXUIElement] ?? []).reversed() { stack.append((kid, raws.count - 1)) }
       }
     }
-    var list = items(from: raws, browser: false)
+    var list = items(from: raws, browser: false, uncut: true)
     identify(&list, made, passing: true)
     // A row brought along is told in the same line as its caption.
     let extra = Set(list.filter { $0.row >= 0 && under.contains($0.row) }.map(\.id))
     var out: [String] = []
-    for l in lines(list) {
+    for l in lines(list, uncut: true) {
       if !out.isEmpty, l.ids.contains(where: extra.contains) || under.contains(where: { u in list.contains { $0.row == u && $0.kind == .text && l.text.contains($0.label) } }) && l.text.hasPrefix("|") && matching([l.text], query).isEmpty { out[out.count - 1] += " " + l.text } else { out.append(l.text) }
     }
     return matching(out, query)
@@ -372,6 +492,8 @@ final class App {
     if let n = target as? Int { return try number(n) }
     guard let s = (target as? String)?.trimmingCharacters(in: .whitespaces), !s.isEmpty else { throw Failure(message: "the step needs on: a label or #id") }
     let start = now()
+    var further: Search?, looked = false, outside: [Item] = []  // the rows off screen
+    defer { further?.stop() }
     let meant = numbered(s)
     if let meant, meant.sure { return try number(meant.id) }
     if shot.items.isEmpty || start - shot.at > 1500 { read() }
@@ -384,14 +506,23 @@ final class App {
     while true {
       var found = pick(s, in: shot.items, near: near)
       if found.isEmpty, shot.long { found = beyond(s, near) }
+      // Not on screen. What a step brings up shows within a moment; after that, look through the rest of the lists.
+      if found.isEmpty, !looked, shot.hidden > 0, timeout > 0 {
+        if further == nil, now() - start > 60 { further = lookFurther(within: 3000) }
+        // An optional step has little time, and does not wait for it.
+        if let w = now() - start > timeout && timeout > 1000 ? further?.wait() : further?.result { outside = pick(s, in: finished(w).items, near: near); looked = true }
+      }
+      let away = found.isEmpty && !outside.isEmpty
+      if away { found = outside }
       // Only a caption has that name so far. The control it announces may still be on its way.
-      let early = !found.isEmpty && found.allSatisfy { [.text, .heading, .container].contains($0.kind) } && now() - start < min(timeout, 500)
+      let early = !away && !found.isEmpty && found.allSatisfy { [.text, .heading, .container].contains($0.kind) } && now() - start < min(timeout, 500)
       if found.count == 1, !early { return found[0] }
       if found.count > 1, !early {
-        throw Failure(message: "\"\(s)\" could be any of these; say which by #id, or with near:\n" + found.prefix(8).map { line(for: $0) + (context(of: $0).map { "   in: \($0)" } ?? "") }.joined(separator: "\n"))
+        throw Failure(message: "\"\(s)\" could be any of these; say which by #id, or with near:\n" + found.prefix(8).map { line(for: $0) + (context(of: $0).map { "   in: \($0)" } ?? "") }.joined(separator: "\n") + (found.count > 8 ? "\nand \(found.count - 8) more" : ""))
       }
-      if now() - start > timeout { throw Failure(message: "nothing is named \"\(s)\"" + (shot.long ? " anywhere on the page" : "")) }
-      pause(15); read(); try check()
+      if now() - start > timeout { throw Failure(message: "nothing is named \"\(s)\"" + (shot.long ? " anywhere on the page" : shot.hidden > 0 ? ", " + (looked ? "off screen rows included" : "as far as the rows off screen could be searched in time") : "")) }
+      // Both ask the same app. A look in between is enough while the search is on.
+      pause(further != nil && !looked ? max(1, min(60, timeout - (now() - start))) : 15); read(); try check()
     }
   }
   func number(_ n: Int) throws -> Item {
@@ -403,7 +534,7 @@ final class App {
   func beyond(_ s: String, _ near: String?) -> [Item] {
     let words = s.firstIndex(of: ":").map { String(s[s.index(after: $0)...]) } ?? s
     var raws = [Raw(role: "AXWebArea", web: true)], made: [AXUIElement] = [root], at: [Key: Int] = [:]
-    append(webs.flatMap { search($0, text: words, limit: 60) ?? [] }, &at, 0, &raws, &made)
+    append(webs.flatMap { search($0, text: words, limit: 400) ?? [] }, &at, 0, &raws, &made)
     var list = items(from: raws, browser: false)
     identify(&list, made, passing: true)
     return pick(s, in: list, near: near)
@@ -420,7 +551,15 @@ final class App {
       // Not what is typed in a field: that is what one has just put there oneself.
       + shot.items.filter { i in any.contains { i.label.localizedCaseInsensitiveContains($0) || (!fields.contains(i.role) && i.value.localizedCaseInsensitiveContains($0)) } }.map { $0.label + $0.value }
     if !found.isEmpty { return (true, found.contains { !earlier.contains($0) }) }
+    // Words that a page has split over several elements, as bold ones.
+    if any.contains(where: { $0.contains(" ") }), lines(shot.items).contains(where: { l in any.contains { l.text.localizedCaseInsensitiveContains($0) } }) { return (true, true) }
     return (shot.long && any.contains { w in webs.contains { !(search($0, text: w, limit: 1) ?? []).isEmpty } }, true)
+  }
+
+  /// The same for all there is, off screen too.
+  func hides(_ words: String, in w: Walk) -> Bool {
+    let any = words.split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    return lines(w.s.items.filter { !fields.contains($0.role) }, uncut: true).contains { l in any.contains { l.text.localizedCaseInsensitiveContains($0) } }
   }
 
   // MARK: Pictures
