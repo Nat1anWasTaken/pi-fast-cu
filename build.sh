@@ -12,7 +12,7 @@ one() { # name, sources...
   for arch in $archs; do swiftc -O -whole-module-optimization -target "$arch-apple-macos14.0" "$@" -o "$work/$name-$arch" & done
 }
 one fastcu native/helper/*.swift
-one cursor native/cursor/main.swift
+one cursor native/cursor/*.swift
 wait
 for name in fastcu cursor; do
   set --
