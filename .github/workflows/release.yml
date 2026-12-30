@@ -1,0 +1,75 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # Keeps a release PR open with the version bump and changelog. Merging it tags
+  # the commit and drafts a GitHub release, which the jobs below fill and publish.
+  release-please:
+    name: Release PR
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    concurrency:
+      group: release-please
+      cancel-in-progress: false
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
+      sha: ${{ steps.release.outputs.sha }}
+    steps:
+      - uses: googleapis/release-please-action@v5
+        id: release
+        with:
+          config-file: .github/release-please/config.json
+          manifest-file: .github/release-please/manifest.json
+
+  build:
+    name: Build release
+    needs: release-please
+    if: needs.release-please.outputs.release_created == 'true'
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ needs.release-please.outputs.sha }}
+
+  publish:
+    name: Publish
+    needs: [release-please, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      # npm Trusted Publishing (OIDC): no NPM_TOKEN needed.
+      id-token: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.release-please.outputs.tag_name }}
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@v8
+        with:
+          name: package
+      # A rerun after a failure further down finds the version there already.
+      - name: Publish to npm
+        run: |
+          file=$(ls pi-fast-cu-*.tgz)
+          if npm view "pi-fast-cu@${TAG#v}" version >/dev/null 2>&1; then
+            echo "pi-fast-cu ${TAG#v} is on npm already"
+          else
+            npm publish "./$file"
+          fi
+      - name: Publish the GitHub release
+        run: |
+          gh release upload "$TAG" pi-fast-cu-*.tgz --clobber --repo "$GITHUB_REPOSITORY"
+          gh release edit "$TAG" --draft=false --latest --repo "$GITHUB_REPOSITORY"
