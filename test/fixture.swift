@@ -1,5 +1,6 @@
 // A small Mac app for the tests: everything the helper can do, done to something of our own.
 import Cocoa
+import WebKit
 
 final class Board: NSView {
   var said: (String) -> Void = { _ in }
@@ -57,8 +58,29 @@ final class Delegate: NSObject, NSApplicationDelegate, NSTableViewDataSource, NS
   }
 }
 
+/// A web page too long to read whole, in a window of its own.
+final class Page: NSObject, NSApplicationDelegate, WKNavigationDelegate {
+  let window = NSWindow(contentRect: NSRect(x: 60, y: 60, width: 700, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+  lazy var web = WKWebView(frame: window.contentView!.bounds)
+  func applicationDidFinishLaunching(_ n: Notification) {
+    let rows = (1...900).map { "<tr><td>Item \($0)</td><td>common \($0 * 7)</td><td><button>Open \($0)</button></td></tr>" }.joined()
+    let html = """
+      <title>Long page</title><h1>Long page</h1><p>\(String(repeating: "Many words here. ", count: 120))the end of a long paragraph</p>
+      <iframe srcdoc="<p>Text in a frame</p><button>Button in a frame</button>" height="60"></iframe>
+      <table>\(rows)</table><h2>Far below</h2><p>The area is 377,975 km<sup>2</sup>, which is <b>rather</b> large.</p>
+      <button onclick="document.getElementById('o').textContent='Pressed far below'">Press far below</button><p id="o"></p>
+      """
+    window.title = "Long"; window.isReleasedWhenClosed = false
+    window.contentView!.addSubview(web); web.navigationDelegate = self
+    window.orderBack(nil)
+    web.loadHTMLString(html, baseURL: nil)
+  }
+  func webView(_ w: WKWebView, didFinish n: WKNavigation!) { print("ready"); fflush(stdout) }
+}
+
+let page = Page()
 let app = NSApplication.shared, delegate = Delegate()
 app.setActivationPolicy(CommandLine.arguments.contains("--regular") ? .regular : .accessory)
-app.delegate = delegate
+app.delegate = CommandLine.arguments.contains("--web") ? page : delegate
 Thread.detachNewThread { while readLine() != nil {}; exit(0) }  // goes when the tests go
 app.run()
