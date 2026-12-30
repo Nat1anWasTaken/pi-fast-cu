@@ -36,10 +36,10 @@ for hz in [60.0, 120.0] {
       let rest = run.frames.last { $0.at != places.last! }!.t - Double(places.count - 1) * gap
       expect(rest < 1, "\(what): not far behind, \(rest)")
       if gap >= 0.7 { expect(run.clicks == places, "\(what): every place is clicked") }
-      if hz == 60, places.count != 10 || gap < 0.2 { print("\(what): \(run.clicks.count) of \(places.count) clicked, there \(Int(rest * 1000)) ms after the last event") }
     }
   }
   expect(play([form[0]], gap: 0, click: false, hz: hz).clicks.isEmpty, "moving alone clicks nothing")
+  expect(play([form[0], form[0]], gap: 0.02, hz: hz).clicks.count == 1, "a click told twice shows once")
   expect(play([form[0], form[0], form[0]], gap: 0.5, hz: hz).clicks.count == 3, "clicks on one place each show")
 }
 print(failed == 0 ? "ok" : "\(failed) failed"); exit(failed == 0 ? 0 : 1)

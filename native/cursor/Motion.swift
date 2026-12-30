@@ -13,14 +13,18 @@ struct Hand {
 
   private struct Place { let point: CGPoint, click: Bool, time: Double }
   private enum State { case resting, going(Place, from: CGPoint, began: Double, lasts: Double), stopped(until: Double) }
-  private var state = State.resting, waiting: [Place] = [], clock = 0.0
+  private var state = State.resting, waiting: [Place] = [], last: Place?, clock = 0.0
   private(set) var position: CGPoint, press = Press()
 
   init(at p: CGPoint) { position = p }
   var moving: Bool { if case .resting = state { return press.moving }; return true }
 
   mutating func go(_ p: CGPoint, click: Bool, at time: Double) {
-    waiting.append(Place(point: p, click: click, time: max(time, clock)))
+    let place = Place(point: p, click: click, time: max(time, clock))
+    // An element that will not be pressed is clicked instead, and then both are told. It is one click.
+    if let last, last.click, click, place.time - last.time < 0.15, abs(p.x - last.point.x) < 2, abs(p.y - last.point.y) < 2 { return }
+    last = place
+    waiting.append(place)
     if waiting.count > Hand.most { waiting.removeFirst() }
   }
 

@@ -30,9 +30,6 @@ extension App {
     mouse(.mouseMoved, p, w)
     for n in 1...count { mouse(right ? .rightMouseDown : .leftMouseDown, p, w, clicks: n, flags: flags); mouse(right ? .rightMouseUp : .leftMouseUp, p, w, clicks: n, flags: flags) }
   }
-  func show(_ e: AXUIElement, _ act: String) {
-    if Cursor.pipe >= 0, let f = frame(e), let w = try? target(), w.frame.intersects(f) { Cursor.tell(CGPoint(x: f.midX, y: f.midY), w.id, act) }
-  }
   /// The middle of an element, brought into sight when it is not.
   func middle(_ i: Item, _ e: AXUIElement) throws -> (CGPoint, (id: CGWindowID, frame: CGRect)) {
     let w = try target()
@@ -56,7 +53,7 @@ extension App {
       let until = now() + 1000
       while attribute(e, "AXEnabled") as? Bool == false { if now() > until { throw Failure(message: "it is disabled: \(line(for: i))") }; pause(25) }
     }
-    show(e, "click")
+    Cursor.tell(e, "click")
     if fields.contains(i.role) { if set(e, "AXFocused", kCFBooleanTrue) { return } }
     var at: AXUIElement? = e
     for step in 0..<4 {
@@ -125,7 +122,7 @@ extension App {
   func fill(_ i: Item, _ words: String) throws {
     let e = try live(i)
     if !i.enabled { throw Failure(message: "it is disabled: \(line(for: i))") }
-    show(e, "type")
+    Cursor.tell(e, "type")
     func holds() -> Bool {
       let v = text(e, "AXValue")
       return v == words || v.trimmingCharacters(in: .whitespacesAndNewlines) == words.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -256,7 +253,7 @@ extension App {
     let before = currentTab()
     guard let bar = address else { throw Failure(message: "no address bar found") }
     let from = webs.first.map(Key.init), url = shot.url
-    show(bar, "type")
+    Cursor.tell(bar, "type")
     _ = set(bar, "AXFocused", kCFBooleanTrue)
     guard set(bar, "AXValue", place as CFString) else { throw Failure(message: "the address bar did not take the address") }
     pause(25)
@@ -318,7 +315,7 @@ extension App {
       menuOpen = true
       if step["at"] == nil {
         let i = try find(step["on"], near: near, timeout: patience), e = try live(i)
-        if !i.web, actions(e).contains("AXShowMenu") { show(e, "click"); if act(e, "AXShowMenu") { return } }
+        if !i.web, actions(e).contains("AXShowMenu") { Cursor.tell(e, "click"); if act(e, "AXShowMenu") { return } }
       }
       let (p, w) = try spot(step); click(at: p, w, right: true)
     case "drag":
@@ -396,7 +393,7 @@ extension App {
     let e = try live(i)
     func reads() -> Bool { rank(plain(attribute(e, "AXValue") ?? "" as CFString), option).map { $0 < 2 } ?? false || rank(text(e, "AXTitle"), option).map { $0 < 2 } ?? false }
     if reads() { return }
-    show(e, "click")
+    Cursor.tell(e, "click")
     if i.web, i.role == "popup" {
       // A closed <select> picks by the letters typed, without opening its menu over the user's screen.
       _ = set(e, "AXFocused", kCFBooleanTrue); pause(20)

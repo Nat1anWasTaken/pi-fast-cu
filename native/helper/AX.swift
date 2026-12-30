@@ -112,7 +112,10 @@ func debug(_ s: @autoclosure () -> String) {
 }
 
 /// The agent's cursor, drawn by another process. Told, never asked: when it falls behind, the event is dropped.
+/// Steps only leave word here. Finding out where an element is happens on the side, and no step waits for it.
 enum Cursor {
+  private static let queue = DispatchQueue(label: "cursor", qos: .utility)
+  private static let late = 300.0
   static let pipe: Int32 = {
     signal(SIGPIPE, SIG_IGN)
     guard environment["PI_FAST_CU_CURSOR"] != "0" else { return -1 }
@@ -125,7 +128,21 @@ enum Cursor {
     return fd
   }()
   static func tell(_ p: CGPoint, _ window: CGWindowID, _ act: String) {
-    guard pipe >= 0, p.x.isFinite, p.y.isFinite else { return }
+    guard pipe >= 0 else { return }
+    queue.async { send(p, window, act) }
+  }
+  /// The middle of an element. It may be gone by the time it is looked at, and then nothing is shown.
+  static func tell(_ e: AXUIElement, _ act: String) {
+    guard pipe >= 0 else { return }
+    let asked = now()
+    queue.async {
+      var id: CGWindowID = 0
+      guard now() - asked < late, let f = frame(e), let w = element(e, "AXWindow"), let around = frame(w), around.intersects(f), windowOf?(w, &id) == .success, id != 0, now() - asked < late else { return }
+      send(CGPoint(x: f.midX, y: f.midY), id, act)
+    }
+  }
+  private static func send(_ p: CGPoint, _ window: CGWindowID, _ act: String) {
+    guard p.x.isFinite, p.y.isFinite else { return }
     let line = "{\"x\":\(p.x),\"y\":\(p.y),\"window\":\(window),\"act\":\"\(act)\"}\n"
     _ = line.withCString { write(pipe, $0, strlen($0)) }
   }
